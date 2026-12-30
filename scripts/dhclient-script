@@ -1,0 +1,42 @@
+#!/bin/sh
+# IPv4 dhclient script for genet0 on QNX Neutrino 6.6 (io-pkt 6.6).
+# Keeps qstart's "reason=BOUND" log marker, avoids the legacy 192.168.2.131
+# alias (which broke DHCP renew once a second interface shared the subnet),
+# and skips ifconfig on renew when the IP is already configured.
+PATH=/dev/shmem/app:/proc/boot:/bin:/usr/bin:/sbin:/usr/sbin
+LD_LIBRARY_PATH=/dev/shmem/app:/proc/boot:/lib:/usr/lib:/lib/dll
+export PATH LD_LIBRARY_PATH
+
+LOG=/dev/shmem/dhclient-script.log
+echo "reason=$reason if=$interface old=$old_ip_address new=$new_ip_address mask=$new_subnet_mask routers=$new_routers dns=$new_domain_name_servers" >> $LOG
+
+case "$reason" in
+    PREINIT)
+        ifconfig $interface up >> $LOG 2>&1
+        ;;
+    BOUND|RENEW|REBIND|REBOOT)
+        if ifconfig $interface 2>/dev/null | grep "inet $new_ip_address " >/dev/null 2>&1; then
+            :
+        elif [ -n "$new_subnet_mask" ]; then
+            ifconfig $interface inet $new_ip_address netmask $new_subnet_mask up >> $LOG 2>&1
+        else
+            ifconfig $interface inet $new_ip_address up >> $LOG 2>&1
+        fi
+        if [ -n "$new_routers" ]; then
+            route delete default >> $LOG 2>&1
+            for r in $new_routers; do
+                route add default $r >> $LOG 2>&1
+                break
+            done
+        fi
+        if [ -n "$new_domain_name_servers" ]; then
+            : > /dev/shmem/resolv.conf
+            for ns in $new_domain_name_servers; do
+                echo "nameserver $ns" >> /dev/shmem/resolv.conf
+            done
+        fi
+        ;;
+    EXPIRE|FAIL|RELEASE|STOP)
+        ;;
+esac
+exit 0
